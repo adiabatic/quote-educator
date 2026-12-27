@@ -92,6 +92,48 @@ var rows = []Row{
 		"‘So you’re saying I can’t take sheep on the aeroplane?’",
 	},
 
+	// An apostrophe after a code span, emphasis, a parenthesis or a number
+	// must not start a quoted span and reverse later quotes.
+	{"`qsIt`'s output", "`qsIt`’s output"},
+	{"`a`'s and `b`'s. 'Next' and 'last'.", "`a`’s and `b`’s. ‘Next’ and ‘last’."},
+	{"_Y_'s and *Z*'s", "_Y_’s and *Z*’s"},
+	{"**bold**'s 'style'", "**bold**’s ‘style’"},
+	{"(★)'s color", "(★)’s color"},
+	{"Phase 0's end", "Phase 0’s end"},
+	{"`const x = \"a\"`'s output", "`const x = \"a\"`’s output"},
+	{"[the link](https://example.com)'s title", "[the link](https://example.com)’s title"},
+	{"*'Hello'* and _'Bye'_", "*‘Hello’* and _‘Bye’_"},
+	{"*'safety'* matters", "*‘safety’* matters"},
+
+	// Leading elisions, including at the start of the input. Match whole
+	// tokens so that ordinary quoted words still get an opening quote.
+	{"'ll be there", "’ll be there"},
+	{"'Tis the season. Give 'em a chance.", "’Tis the season. Give ’em a chance."},
+	{"\"'Twas a good day\"", "“’Twas a good day”"},
+	{"'round here, 'tis quiet", "’round here, ’tis quiet"},
+	{"Rock 'n' roll", "Rock ’n’ roll"},
+	{"Fish 'n chips", "Fish ’n chips"},
+	{"Press 'N' or 'n' to continue.", "Press ‘N’ or ‘n’ to continue."},
+	{"'90s music and 'now'", "’90s music and ‘now’"},
+	{"A 'round' of applause", "A ‘round’ of applause"},
+	{"'causeway' is a word", "‘causeway’ is a word"},
+	{"Give 'em 'til noon 'cause it's late.", "Give ’em ’til noon ’cause it’s late."},
+	{"'tilde' and 'Tissue'", "‘tilde’ and ‘Tissue’"},
+
+	// Measurements must not start a quotation either.
+	{"9\" long, 3' wide", "9” long, 3’ wide"},
+	{"9\" and \"hi\"", "9” and “hi”"},
+	{"3' 9\" and 'small'", "3’ 9” and ‘small’"},
+	{"'Phase 0' and 'Phase 1'", "‘Phase 0’ and ‘Phase 1’"},
+
+	// Apostrophes inside single quotes must not close the outer span.
+	{"'Phase 0's end' and 'after'", "‘Phase 0’s end’ and ‘after’"},
+	{"'The `code`'s value' and 'more'", "‘The `code`’s value’ and ‘more’"},
+	{"'This is 'round here' and 'more'", "‘This is ’round here’ and ‘more’"},
+	{"'In the '90s.' Then 'now'.", "‘In the ’90s.’ Then ‘now’."},
+	{"'can' and 'you'", "‘can’ and ‘you’"},
+	{"“Already curly” and ‘already curly’.", "“Already curly” and ‘already curly’."},
+
 	// Things with hyphens
 	{"Ob-La-Di, Ob-La-Da", "Ob-La-Di, Ob-La-Da"},
 
