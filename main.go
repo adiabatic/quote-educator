@@ -102,34 +102,6 @@ func (s *state) previousRuneMatchesAny(candidates ...rune) bool {
 	return false
 }
 
-func (s *state) previousRunesMatchOne(candidate string) bool {
-	bs := s.w.Bytes()
-	n := utf8.RuneCountInString(candidate)
-	puddle := make([]rune, n)
-
-	for ; n > 0; n-- {
-		r, size := utf8.DecodeLastRune(bs)
-		if size == 0 {
-			return false
-		}
-
-		puddle[n-1] = r
-		bs = bs[:len(bs)-size]
-	}
-
-	return string(puddle) == candidate
-}
-
-func (s *state) previousRunesMatchAny(candidates ...string) (needle string, ok bool) {
-	for _, candidate := range candidates {
-		if s.previousRunesMatchOne(candidate) {
-			return candidate, true
-		}
-	}
-
-	return "", false
-}
-
 func (s *state) mustReadRune() rune {
 	r, err := s.readRune()
 	if err != nil {
@@ -333,11 +305,15 @@ func atBackslash(s *state) error {
 	return err
 }
 
-// atDoubleQuote reads an assumed-to-exist " or “. It then writes a “ and hands processing off to inDoubleQuotes.
+// atDoubleQuote opens a quotation unless a straight quote follows a digit (e.g. 9").
 func atDoubleQuote(s *state) error {
 	r := s.mustReadRune()
 	if !(r == '"' || r == '“') {
 		return fmt.Errorf("expected read rune to be \" or “ in atDoubleQuote. got: «%s» (%U)", string(r), r)
+	}
+
+	if r == '"' && s.previousRuneMatches(unicode.IsDigit) {
+		return s.writeRune('”')
 	}
 
 	s.writeRune('“')
@@ -370,23 +346,60 @@ func inDoubleQuotes(s *state) error {
 	return err
 }
 
-// atSingleQuote reads an assumed-to-exist ' or ‘ rune. It then writes a ‘ or ’ depending on whether the previous rune was a letter or not, as a ' right after a letter is probably being used as an apostrophe.
+// A leading apostrophe can stand for missing letters (’tis) or digits (’90s).
+// Look ahead on a copy so the parser still sees the whole word.
+func (s *state) startsElision() bool {
+	look := *s.r
+	var word []rune
+	for {
+		p, _, err := look.ReadRune()
+		if err != nil || !(unicode.IsLetter(p) || unicode.IsDigit(p) || p == '_') {
+			// Keep paired quotes in 'round' or "press 'N'", except in rock ’n’ roll.
+			if p == '\'' || p == '’' {
+				before := s.w.Bytes()
+				return string(word) == "n" && len(before) >= 5 && bytes.EqualFold(before[len(before)-5:], []byte("rock "))
+			}
+			break
+		}
+		if len(word) == 5 { // longest elisions are ’cause and ’round
+			return false
+		}
+		word = append(word, unicode.ToLower(p))
+	}
+
+	switch string(word) {
+	case "tis", "twas", "em", "n", "cause", "round", "til", "ll":
+		return true
+	}
+	return len(word) == 3 && unicode.IsDigit(word[0]) && unicode.IsDigit(word[1]) && word[2] == 's'
+}
+
+// isApostrophe is called after reading the quote but before writing it.
+func (s *state) isApostrophe() bool {
+	o, err := s.previousRune()
+	if err != nil || unicode.IsSpace(o) || o == '“' || o == '(' || o == '[' {
+		return s.startsElision()
+	}
+
+	// Look past emphasis markers. The apostrophe in **word**'s follows
+	// a word, while the one in *'quoted'* follows an opening marker.
+	if o == '*' || o == '_' {
+		o, _ = utf8.DecodeLastRune(bytes.TrimRight(s.w.Bytes(), "*_"))
+	}
+	return unicode.IsLetter(o) || unicode.IsDigit(o) || o == '`' || o == ')'
+}
+
+// atSingleQuote distinguishes an apostrophe from the start of a quotation.
 //
 // TODO(adiabatic): Doesn’t do the right thing for cases like <a>Mark Twain</a>'s autobiography.
-// BUG(adiabatic): This function will go to the inSingleQuotes state if the rune was ‘ and was preceded by a letter. Could be bad for Arabic in romanization, Hawaiian, and Maori (among others).
 func atSingleQuote(s *state) error {
 	r := s.mustReadRune()
 	if !(r == '\'' || r == '‘') {
 		return fmt.Errorf("expecting a single quote, either curly or straight. got: «%s» (%U)", string(r), r)
 	}
 
-	if s.previousRuneMatches(unicode.IsLetter) {
+	if r == '\'' && s.isApostrophe() {
 		return s.writeRune('’')
-	}
-
-	if r == '\'' && s.previousRuneMatchesAny('>', ')') {
-		log.Printf("Found the string «%s'»; cannot tell whether this is a quote mark or an apostrophe. Leaving unchanged. Manually inspect subsequent quote marks.", string(s.mustPreviousRune()))
-		return s.writeRune('\'')
 	}
 
 	s.writeRune('‘')
@@ -396,8 +409,6 @@ func atSingleQuote(s *state) error {
 // inSingleQuotes reads and writes runes inside single quotes, looking for some sort of closing single quote (either ' or ’).
 //
 // Ends and returns if a closing single quote is read or an error is encountered, although that may just be an io.EOF. The next rune to be read will be the one just after the closing single quote.
-//
-// BUG(adiabatic): will mistakenly identify «don't» as a closing single quote
 func inSingleQuotes(s *state) error {
 	var p rune
 	var err error
@@ -411,9 +422,8 @@ func inSingleQuotes(s *state) error {
 			// deliberately drop it on the floor (see comment in inDoubleQuotes)
 			_ = s.mustReadRune()
 
-			if needle, ok := s.previousRunesMatchAny("can", "you", "don"); ok {
-				// this was probably an apostrophe in a contraction
-				log.Printf("The string «%s» was found right before an apostrophe inside of a single-quote quote. The apostrophe was assumed to be part of a contraction. Double-check the output to verify this was the case.", needle)
+			// An apostrophe inside a quotation doesn't close it.
+			if p, err := s.peekRune(); err == nil && (unicode.IsLetter(p) || unicode.IsDigit(p)) && s.isApostrophe() {
 				s.writeRune('’')
 				continue
 			}
